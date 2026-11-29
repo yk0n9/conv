@@ -1,8 +1,8 @@
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::font::load_fonts;
-use crate::utils::{merge, MERGE};
+use crate::utils::{merge, Encoder, MERGE};
 use crossbeam::atomic::AtomicCell;
 use eframe::{egui, CreationContext};
 use egui::FontFamily::Proportional;
@@ -12,11 +12,13 @@ use parking_lot::RwLock;
 
 pub static COUNT: AtomicCell<usize> = AtomicCell::new(0);
 pub static ALL: AtomicCell<usize> = AtomicCell::new(0);
-pub static CURRENT_DIR: LazyLock<PathBuf> = LazyLock::new(|| std::env::current_dir().unwrap());
+static STOP_REQUESTED: AtomicCell<bool> = AtomicCell::new(false);
 
 #[derive(Clone)]
 pub struct Conv {
     pub files: Arc<RwLock<Files>>,
+    pub encoder: Encoder,
+    pub merge_error: Arc<RwLock<Option<String>>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -44,6 +46,8 @@ impl Conv {
 
         Box::new(Self {
             files: Default::default(),
+            encoder: Encoder::default(),
+            merge_error: Default::default(),
         })
     }
 
@@ -78,42 +82,39 @@ impl Conv {
     }
 
     pub fn ffmpeg_merge(&self) {
-        let files = self.files.clone();
+        if MERGE.swap(true) {
+            return;
+        }
+        STOP_REQUESTED.store(false);
+        *self.merge_error.write() = None;
+        let files = self.files.read().clone();
+        let encoder = self.encoder;
+        let merge_error = self.merge_error.clone();
 
-        tokio::spawn(async move {
-            let files = files;
-            let files_lock = files.read();
-            let resources = files_lock.audio.iter().zip(files_lock.subtitle.iter());
-            MERGE.store(true);
+        tokio::task::spawn_blocking(move || {
+            let resources = files.audio.iter().zip(&files.subtitle);
             ALL.store(resources.len());
 
-            if let Some(ref image) = files_lock.image {
+            if let Some(ref image) = files.image {
                 for (audio, subtitle) in resources {
-                    COUNT.fetch_add(1);
-                    let subtitle_cache = Path::new(&nanoid::nanoid!())
-                        .with_extension(subtitle.extension().unwrap_or_default());
-                    if !CURRENT_DIR.join(&subtitle_cache).exists() {
-                        std::fs::copy(subtitle, CURRENT_DIR.join(&subtitle_cache)).ok();
-                    }
-                    let output = audio.with_extension("mp4");
-
-                    merge(
-                        audio.to_str().unwrap_or_default(),
-                        image.to_str().unwrap_or_default(),
-                        subtitle_cache.to_str().unwrap_or_default(),
-                        output.to_str().unwrap_or_default(),
-                    )
-                    .ok();
-                    if !MERGE.load() {
+                    if STOP_REQUESTED.load() {
                         break;
                     }
-                    std::fs::remove_file(subtitle_cache).ok();
-                    std::fs::remove_file("out.mp4").ok();
+                    COUNT.fetch_add(1);
+                    let output = audio.with_extension("mp4");
+
+                    if let Err(error) = merge(audio, image, subtitle, &output, encoder) {
+                        *merge_error.write() = Some(format!("{}\n{error:#}", audio.display()));
+                    }
                 }
             }
-            MERGE.store(false);
             COUNT.store(0);
             ALL.store(0);
+            MERGE.store(false);
         });
+    }
+
+    pub fn stop_merge(&self) {
+        STOP_REQUESTED.store(true);
     }
 }
