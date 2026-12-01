@@ -2,7 +2,6 @@
 name = "conv"
 version = "0.1.0"
 edition = "2021"
-build = "build.rs"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -11,13 +10,21 @@ rfd = "0.15"
 eframe = "0.31"
 font-kit = "0.14"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-serde = { version = "1", features = ["derive"] }
 nanoid = "0.4"
 once_cell = "1"
 image = "0.25"
 anyhow = "1"
 parking_lot = "0.12"
 crossbeam = "0.8"
+ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["static", "format", "filter", "software-resampling", "software-scaling"] }
+ffmpeg-sys-next = { version = "=9.1.1", default-features = false }
+
+[features]
+default = ["build-ffmpeg"]
+build-ffmpeg = ["ffmpeg-next/build", "ffmpeg-next/build-license-gpl", "ffmpeg-next/build-lib-ass", "ffmpeg-next/build-lib-x264"]
+build-amf = ["build-ffmpeg", "ffmpeg-sys-next/build-amf"]
+build-nvenc = ["build-ffmpeg", "ffmpeg-sys-next/build-nvenc"]
+build-videotoolbox = ["build-ffmpeg", "ffmpeg-sys-next/build-videotoolbox"]
 
 [profile.release]
 panic = "abort"

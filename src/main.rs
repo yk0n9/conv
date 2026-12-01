@@ -6,10 +6,10 @@ use egui::{Vec2, ViewportBuilder};
 use crate::conv::Conv;
 
 mod conv;
+mod ffmpeg_merge;
 mod font;
 mod ui;
 mod utils;
-mod whisper;
 
 #[tokio::main]
 async fn main() {

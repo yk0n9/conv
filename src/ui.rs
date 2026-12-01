@@ -1,7 +1,7 @@
 use eframe::{egui, Frame};
 use egui::Context;
 
-use crate::conv::{Conv, ALL, COUNT};
+use crate::conv::Conv;
 use crate::utils::{Encoder, MERGE};
 
 impl eframe::App for Conv {
@@ -77,11 +77,23 @@ impl eframe::App for Conv {
                     self.stop_merge();
                 }
             });
-            if MERGE.load() {
-                ui.label(format!("合并中 {}/{}", COUNT.load(), ALL.load()));
-            } else if let Some(error) = self.merge_error.read().as_ref() {
+            let merging = MERGE.load();
+            let progress = self.merge_progress.read();
+            if merging && progress.total > 0 {
+                let index = (progress.processed + 1).min(progress.total);
+                let mut label = format!("合并中 {index}/{}", progress.total);
+                if let Some(percent) = progress.current_percent {
+                    label.push_str(&format!("（当前文件 {percent}%）"));
+                }
+                ui.label(label);
+                let percent = progress.percent().min(99);
+                ui.add(egui::ProgressBar::new(percent as f32 / 100.0).text(format!("{percent}%")));
+            } else if let Some(error) = &progress.error {
                 ui.label("部分或全部合并失败（悬停查看最近一次错误）")
                     .on_hover_text(error);
+            } else if progress.total > 0 && progress.processed == progress.total {
+                ui.label("合并完成");
+                ui.add(egui::ProgressBar::new(1.0).text("100%"));
             } else {
                 ui.label("合并结束");
             }

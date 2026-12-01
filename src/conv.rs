@@ -10,15 +10,27 @@ use egui::FontId;
 use egui::TextStyle::{Body, Button, Heading, Monospace, Name, Small};
 use parking_lot::RwLock;
 
-pub static COUNT: AtomicCell<usize> = AtomicCell::new(0);
-pub static ALL: AtomicCell<usize> = AtomicCell::new(0);
 static STOP_REQUESTED: AtomicCell<bool> = AtomicCell::new(false);
 
 #[derive(Clone)]
 pub struct Conv {
     pub files: Arc<RwLock<Files>>,
     pub encoder: Encoder,
-    pub merge_error: Arc<RwLock<Option<String>>>,
+    pub merge_progress: Arc<RwLock<MergeProgress>>,
+}
+
+#[derive(Default)]
+pub struct MergeProgress {
+    pub total: usize,
+    pub processed: usize,
+    pub current_percent: Option<u8>,
+    pub error: Option<String>,
+}
+
+impl MergeProgress {
+    pub fn percent(&self) -> usize {
+        (self.processed * 100 + usize::from(self.current_percent.unwrap_or(0))) / self.total.max(1)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,7 +59,7 @@ impl Conv {
         Box::new(Self {
             files: Default::default(),
             encoder: Encoder::default(),
-            merge_error: Default::default(),
+            merge_progress: Default::default(),
         })
     }
 
@@ -86,30 +98,35 @@ impl Conv {
             return;
         }
         STOP_REQUESTED.store(false);
-        *self.merge_error.write() = None;
         let files = self.files.read().clone();
         let encoder = self.encoder;
-        let merge_error = self.merge_error.clone();
+        let merge_progress = self.merge_progress.clone();
+        *merge_progress.write() = MergeProgress {
+            total: files.audio.len().min(files.subtitle.len()),
+            ..Default::default()
+        };
 
         tokio::task::spawn_blocking(move || {
             let resources = files.audio.iter().zip(&files.subtitle);
-            ALL.store(resources.len());
 
             if let Some(ref image) = files.image {
                 for (audio, subtitle) in resources {
                     if STOP_REQUESTED.load() {
                         break;
                     }
-                    COUNT.fetch_add(1);
                     let output = audio.with_extension("mp4");
 
-                    if let Err(error) = merge(audio, image, subtitle, &output, encoder) {
-                        *merge_error.write() = Some(format!("{}\n{error:#}", audio.display()));
+                    let result = merge(audio, image, subtitle, &output, encoder, |percent| {
+                        merge_progress.write().current_percent = percent;
+                    });
+                    let mut progress = merge_progress.write();
+                    progress.processed += 1;
+                    progress.current_percent = None;
+                    if let Err(error) = result {
+                        progress.error = Some(format!("{}\n{error:#}", audio.display()));
                     }
                 }
             }
-            COUNT.store(0);
-            ALL.store(0);
             MERGE.store(false);
         });
     }
